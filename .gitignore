@@ -1,0 +1,25 @@
+# Secrets
+.env
+
+# Virtual env
+.venv/
+
+# Local data (SQLite DB, tokens)
+data/*
+!data/.gitkeep
+*.db
+*.sqlite3
+
+# Python cache
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
