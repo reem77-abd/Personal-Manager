@@ -74,3 +74,30 @@ LLM_LIVE_TEST=1 pytest tests/test_llm_live.py   # optional real smoke test
 
 Switch model or provider by editing `.env` only. To add a provider (OpenAI, Anthropic),
 add one file in `app/llm/providers/`, one line in `providers/__init__.py`, and its prices in `pricing.py`.
+
+## WhatsApp gateway (phase 3)
+
+`app/server.py` is the web server (Flask). Meta sends every WhatsApp message to
+`POST /webhook`; the server checks Meta's signature, answers 200 at once and
+handles the message in a background thread.
+
+| File | Role |
+|------|------|
+| `app/whatsapp/config.py` | Reads `META_*`, `ALLOWED_PHONES` from `.env` |
+| `app/whatsapp/signature.py` | Checks `X-Hub-Signature-256` (HMAC-SHA256 with the App Secret) |
+| `app/whatsapp/parser.py` | Meta JSON -> `IncomingMessage` (text, button, unsupported) |
+| `app/whatsapp/client.py` | `send_text`, `send_buttons`, `mark_read` (+ "typing..."), retries, clear Meta errors |
+| `app/whatsapp/handler.py` | One message: allow list, 24 h age limit, rate limit, duplicate check, responder, reply |
+| `app/repositories/whatsapp_inbound.py` + `003_whatsapp_inbound.sql` | Ids of handled messages (Meta re-sends webhooks) |
+
+Security: unsigned or badly signed POSTs get 403; bodies over 1 MB get 413; numbers
+outside `ALLOWED_PHONES` get no answer and no account; max 20 messages per minute per number;
+the server listens on 127.0.0.1 only (ngrok forwards to it).
+
+```bash
+python -m app.whatsapp check     # token and phone number id OK?
+python -m app.server             # start the server on port 8000
+ngrok http 8000 --url=https://<your-dev-domain>.ngrok-free.app
+```
+
+The responder is `echo_responder` for now; phase 5 replaces it with the router.
