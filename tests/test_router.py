@@ -33,6 +33,7 @@ def make_router(monkeypatch):
     history = [{'role': 'user', 'content': 'salam'}, {'role': 'assistant', 'content': 'Salam!'}]
     monkeypatch.setattr(router.conversations, 'get_recent_messages', lambda conn, uid, turns: history)
     monkeypatch.setattr(router.Phase4Responder, '_day', lambda self, user, offset: f'DAY+{offset}')
+    monkeypatch.setattr(router.Gate, 'reply', lambda self, user, msg: None)   # gate: tests/test_confirm.py
 
     @contextmanager
     def no_db():
@@ -68,6 +69,8 @@ def test_not_built_intent_says_so(make_router):
 def test_low_confidence_asks_the_question(make_router):
     r, _ = make_router(route('cancel', confidence=0.4, question='The TP or the exam?'))
     assert r(USER, msg('cancel it')) == 'The TP or the exam?'
+    r, _ = make_router(route('cancel', confidence=0.7, question='Which event?'))
+    assert r(USER, msg('cancel it')) == 'Which event?'      # a question always wins
 
 
 def test_unknown_intent_and_bad_json_give_friendly_reply(make_router):

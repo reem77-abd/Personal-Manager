@@ -5,7 +5,7 @@ What happens to ONE incoming WhatsApp message.
     -> already handled? (duplicate webhook) -> "typing..." -> responder -> send
 
 The *responder* is the function that decides the answer. In phase 3 it is
-`echo_responder`. In phase 5 it becomes the router; nothing else here changes.
+`echo_responder`. In phase 5 it becomes the router. Phase 6: an answer with .buttons is sent with Yes / No buttons.
 """
 import logging
 import threading
@@ -35,6 +35,7 @@ Responder = Callable[[dict, IncomingMessage], str | None]
 
 class Sender(Protocol):
     def send_text(self, to: str, text: str) -> list[str]: ...
+    def send_buttons(self, to: str, text: str, buttons: list[tuple[str, str]]) -> list[str]: ...
     def mark_read(self, message_id: str, typing: bool = True) -> None: ...
 
 
@@ -121,6 +122,10 @@ class MessageHandler:
 
     def _send(self, to: str, text: str) -> None:
         try:
-            self.sender.send_text(to, text)
+            buttons = getattr(text, "buttons", None)    # a question of the confirmation gate (phase 6)
+            if buttons:
+                self.sender.send_buttons(to, text, buttons)
+            else:
+                self.sender.send_text(to, text)
         except Exception as exc:     # never crash the worker thread
             log.error("could not send WhatsApp message: %s", exc)

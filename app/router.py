@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.commands import CONNECT, STATUS, TODAY, TOMORROW, Phase4Responder, _clean
+from app.confirm import Gate
 from app.db import get_conn
 from app.google import oauth
 from app.llm import UNTRUSTED_RULE, LLMError, LLMOutputError, get_client, wrap_untrusted
@@ -137,6 +138,7 @@ class Router:
         self.llm = llm or get_client()
         self.conn_factory = conn_factory
         self.phase4 = Phase4Responder(google_settings, conn_factory)   # calendar + Google commands
+        self.gate = Gate(google_settings, conn_factory)                # yes / no for every write
         self.branches = {
             'query_day': self.query_day,
             'connect_google': self.connect_google,
@@ -146,13 +148,15 @@ class Router:
         # Every other intent: understood, built in a later phase (W1, W3, W4, W5, agent).
 
     def __call__(self, user, msg):
-        # A. Exact commands: no LLM needed (fast, free, always works).
+        # A. Yes / no to a pending write, then exact commands: no LLM needed.
+        answer = self.gate.reply(user, msg)
+        if answer is not None:
+            return answer
         cmd = _clean(msg.text)
         if not msg.forwarded and cmd in CONNECT | STATUS | TODAY | TOMORROW:
             return self.phase4(user, msg)
         if cmd in HELP:
             return say('help', user['language'])
-        # TODO phase 6: a pending action is waiting and the text is yes/no -> confirmation gate.
 
         # B. LLM chooses the route.
         with self.conn_factory() as conn:
