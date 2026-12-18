@@ -1,5 +1,6 @@
 """
-The web server: WhatsApp webhooks (phase 3), Google sign-in pages (phase 4);
+The web server: WhatsApp webhooks (phase 3, answered by the router of phase 5),
+Google sign-in pages (phase 4);
 the dashboard (phase 9) comes later.
 
 Run it from the project root:
@@ -43,8 +44,8 @@ def create_app(settings: WhatsAppSettings | None = None,
     google = load_google_settings() if google_configured() else None
     if handler is None:
         if google:
-            from app.commands import Phase4Responder
-            handler = MessageHandler(settings, wa_client, responder=Phase4Responder(google))
+            from app.router import Router
+            handler = MessageHandler(settings, wa_client, responder=Router(google))
         else:
             log.warning("Google not configured (GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, "
                         "PUBLIC_BASE_URL): echo bot only")
