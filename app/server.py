@@ -1,6 +1,6 @@
 """
-The web server. In phase 3 it only receives WhatsApp webhooks; later the
-Google OAuth callback (phase 4) and the dashboard (phase 9) are added here.
+The web server: WhatsApp webhooks (phase 3), Google sign-in pages (phase 4);
+the dashboard (phase 9) comes later.
 
 Run it from the project root:
     python -m app.server            # listens on http://127.0.0.1:8000
@@ -9,6 +9,7 @@ Endpoints:
     GET  /health    "is the server up?" (for you and for ngrok)
     GET  /webhook   Meta checks the URL once, when you save it in the dashboard
     POST /webhook   Meta delivers incoming messages and delivery statuses
+    GET/POST /google/start, GET /google/callback   connect Google (app/google/web.py)
 
 Meta wants a 200 answer quickly, otherwise it sends the same webhook again.
 So the POST only checks the signature, reads the JSON, hands each message to
@@ -22,6 +23,8 @@ from concurrent.futures import Executor, ThreadPoolExecutor
 
 from flask import Flask, abort, jsonify, request
 
+from app.google import google_configured
+from app.google import load_settings as load_google_settings
 from app.whatsapp import (MessageHandler, WhatsAppClient, WhatsAppSettings,
                           load_settings, parse_webhook)
 from app.whatsapp.signature import is_valid_signature
@@ -33,12 +36,29 @@ def create_app(settings: WhatsAppSettings | None = None,
                handler: MessageHandler | None = None,
                executor: Executor | None = None) -> Flask:
     settings = settings or load_settings()
-    handler = handler or MessageHandler(settings, WhatsAppClient(settings))
+    wa_client = WhatsAppClient(settings)
+
+    # Google is optional: without GOOGLE_* / PUBLIC_BASE_URL in .env the bot
+    # still runs as the phase 3 echo bot.
+    google = load_google_settings() if google_configured() else None
+    if handler is None:
+        if google:
+            from app.commands import Phase4Responder
+            handler = MessageHandler(settings, wa_client, responder=Phase4Responder(google))
+        else:
+            log.warning("Google not configured (GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, "
+                        "PUBLIC_BASE_URL): echo bot only")
+            handler = MessageHandler(settings, wa_client)
     executor = executor or ThreadPoolExecutor(max_workers=4, thread_name_prefix="wa")
 
     app = Flask(__name__)
     # Real webhooks are a few KB. Refuse anything above 1 MB (HTTP 413).
     app.config["MAX_CONTENT_LENGTH"] = 1024 * 1024
+
+    if google:
+        from app.google.web import create_blueprint
+        app.register_blueprint(create_blueprint(google, notify=wa_client.send_text))
+        log.info("Google redirect URI: %s", google.redirect_uri)
 
     if not settings.allowed_phones:
         log.warning("ALLOWED_PHONES is empty: any WhatsApp number may use the bot")
