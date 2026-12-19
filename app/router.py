@@ -6,12 +6,13 @@ from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.calendar_chain import CalendarChain
 from app.commands import CONNECT, STATUS, TODAY, TOMORROW, Phase4Responder, _clean
 from app.confirm import Gate
 from app.db import get_conn
 from app.google import oauth
 from app.llm import UNTRUSTED_RULE, LLMError, LLMOutputError, get_client, wrap_untrusted
-from app.repositories import conversations
+from app.repositories import conversations, users
 
 log = logging.getLogger(__name__)
 
@@ -85,15 +86,18 @@ def classify(llm, user, text, history=(), forwarded=False):
 # 3. Branches (Python) and fixed texts
 TEXTS = {
     'help': {
-        'en': "I'm your secretary. Ask me: what do I have today/tomorrow?, connect google. "
-              "Coming soon: add events from forwarded messages, reminders, morning brief, links, "
-              "trackers, Drive search and email replies. I always ask before writing anything.",
-        'fr': "Je suis ton secrétaire. Demande-moi : qu'est-ce que j'ai aujourd'hui/demain ?, connect google. "
-              "Bientôt : ajouter des événements depuis un message transféré, rappels, brief du matin, "
-              "liens, tableaux de suivi, recherche Drive et réponses aux emails. Je demande toujours avant d'écrire.",
-        'darija': "Ana secrétaire dyalek. Swelni: chno 3andi lyoum/ghedda?, connect google. "
-                  "Men be3d: nzid events men message transféré, rappels, brief dyal sbah, links, "
-                  "tableaux, nqelleb f Drive w njaweb 3la emails. Dima kansewlek 9bel ma nekteb chi haja.",
+        'en': "I'm your secretary. Ask me: what do I have today/tomorrow?, connect google, "
+              "add exam Thursday 9:00 (or forward a message and say add this), move my meeting to Friday, "
+              "cancel the TP. Coming soon: reminders, morning brief, links, trackers, Drive search and "
+              "email replies. I always ask before writing anything.",
+        'fr': "Je suis ton secrétaire. Demande-moi : qu'est-ce que j'ai aujourd'hui/demain ?, connect google, "
+              "ajoute examen jeudi 9h (ou transfère un message et dis ajoute ça), déplace ma réunion à vendredi, "
+              "annule le TP. Bientôt : rappels, brief du matin, liens, tableaux de suivi, recherche Drive et "
+              "réponses aux emails. Je demande toujours avant d'écrire.",
+        'darija': "Ana secrétaire dyalek. Swelni: chno 3andi lyoum/ghedda?, connect google, "
+                  "zid examen lkhmis 9h (wla transféri message w goul zidha), 7errek réunion l jem3a, "
+                  "lghi TP. Men be3d: rappels, brief dyal sbah, links, tableaux, nqelleb f Drive w njaweb "
+                  "3la emails. Dima kansewlek 9bel ma nekteb chi haja.",
     },
     'chitchat': {
         'en': "Hello! How can I help? Write help to see what I can do.",
@@ -139,13 +143,15 @@ class Router:
         self.conn_factory = conn_factory
         self.phase4 = Phase4Responder(google_settings, conn_factory)   # calendar + Google commands
         self.gate = Gate(google_settings, conn_factory)                # yes / no for every write
+        chain = CalendarChain(self.llm, self.gate, google_settings, conn_factory)   # W1 prompt chaining
         self.branches = {
             'query_day': self.query_day,
+            'add_event': chain, 'reschedule': chain, 'cancel': chain,
             'connect_google': self.connect_google,
             'help': lambda user, msg, route: say('help', route.language),
             'chitchat': lambda user, msg, route: say('chitchat', route.language),
         }
-        # Every other intent: understood, built in a later phase (W1, W3, W4, W5, agent).
+        # Every other intent: understood, built in a later phase (W3, W4, W5, agent).
 
     def __call__(self, user, msg):
         # A. Yes / no to a pending write, then exact commands: no LLM needed.
@@ -169,6 +175,9 @@ class Router:
             log.warning('router LLM error: %s', exc)
             return say('try_later', user['language'])
         log.info('router intent=%s conf=%.2f lang=%s', route.intent, route.confidence, route.language)
+        if route.language != user['language']:      # remember it: the gate's later answers use it
+            with self.conn_factory() as conn:
+                user = users.update_user(conn, user['id'], language=route.language) or user
 
         # C. Python checks, then runs the branch.
         if route.confidence < THRESHOLD or route.question:
